@@ -23,9 +23,11 @@ object RpgStatsVisualHarness {
     private data class Case(val name: String, val scale: Int = 3, val pending: Boolean = false,
         val empty: Boolean = false, val exhausted: Boolean = false, val capped: Boolean = false,
         val nativeOnly: Boolean = false, val width: Int = 1920, val height: Int = 1080,
-        val simulatedAllIntegrations: Boolean = false)
+        val simulatedAllIntegrations: Boolean = false, val planner: Boolean = false, val details: Boolean = false)
     private val cases = listOf(
         Case("empty-full-gui3", empty = true),
+        Case("planner-1280-gui3", width = 1280, height = 720, simulatedAllIntegrations = true, planner = true),
+        Case("details-1280-gui3", width = 1280, height = 720, simulatedAllIntegrations = true, details = true),
         Case("draft-full-gui3", pending = true),
         Case("draft-full-gui2", scale = 2, pending = true),
         Case("draft-full-gui4", scale = 4, pending = true),
@@ -85,10 +87,16 @@ object RpgStatsVisualHarness {
         check(mc.window.width == case.width && mc.window.height == case.height) { "Wrong framebuffer dimensions" }
         val scale = mc.window.calculateScale(case.scale, mc.isEnforceUnicode)
         check(mc.window.guiScale == scale.toDouble()) { "Wrong active GUI scale for ${case.name}" }
-        check(mc.screen is StatsScreen)
-        val controls = buttons(mc.screen as StatsScreen)
-        check(controls.size == 14 && controls.all { it.visible }) {
-            "Expected only the 10 visible allocation and 4 footer controls on the first screen"
+        if (case.planner) {
+            check(mc.screen is com.bettercontent.betterrpgprogression.client.ui.AutoAllocationScreen)
+            val controls = mc.screen!!.children().filterIsInstance<Button>()
+            check(controls.size == 8 && controls.any { "Stamina capacity" in it.message.string })
+        } else {
+            check(mc.screen is StatsScreen)
+            val controls = buttons(mc.screen as StatsScreen)
+            check(controls.size == 15 && controls.all { it.visible }) {
+                "Expected the 10 allocation and 5 footer controls"
+            }
         }
         capturing = true
         val fileName = "allocation-inline-${case.name}.png"
@@ -100,7 +108,7 @@ object RpgStatsVisualHarness {
                     if (caseIndex + 1 < cases.size) open(mc, caseIndex + 1) else {
                         finished = true
                         ticks = 0
-                        println("RPG_STATS_REVIEW PASS ${cases.size} native captures of the first screen; draft/reset/undo/cap/return callbacks verified; no pointer simulation")
+                        println("RPG_STATS_REVIEW PASS ${cases.size} native UI captures; draft/reset/undo/cap/return callbacks verified; no pointer simulation")
                     }
                 } catch (failure: Throwable) { fail(failure) }
             }
@@ -138,7 +146,11 @@ object RpgStatsVisualHarness {
         }
         if (case.capped) check(!plus.first().active) { "Capped allocation can be incremented" }
         if (case.exhausted) check(plus.none { it.active }) { "Allocation possible with no points" }
+        buttons(screen).single { it.message.string == "Effect details" }.onPress()
         auditEffects(screen, definitions, case)
+        if (!case.details) buttons(screen).single { it.message.string == "Property overview" }.onPress()
+        if (case.pending) check(buttons(screen).any { it.message.string == "Commit 3 points" && it.active })
+        if (case.planner) buttons(screen).single { it.message.string == "Auto plan" }.onPress()
         println("RPG_STATS_REVIEW ready=${case.name} mode=${if (case.simulatedAllIntegrations) "PRESENTATION_ONLY simulated availability; no mods/player/world" else "actual loaded-mod availability"} effects=${ClientCache.defs.sumOf { it.effects.size }} gui=${mc.window.guiScaledWidth}x${mc.window.guiScaledHeight}")
     }
 

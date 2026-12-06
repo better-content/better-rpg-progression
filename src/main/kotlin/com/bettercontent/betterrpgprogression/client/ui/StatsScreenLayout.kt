@@ -12,7 +12,8 @@ internal data class StatsScreenLayout(
     private val rowHeights: List<Int>,
     private val rowTops: List<Int>,
     private val spanningCard: Int?,
-    val footerTop: Int
+    val footerTop: Int,
+    val headerTop: Int
 ) {
     fun cardX(index: Int) = StatsScreenLayoutPolicy.MARGIN + (index % columns) * (cardWidth + StatsScreenLayoutPolicy.GAP)
     fun cardY(index: Int) = rowTops[index / columns]
@@ -44,29 +45,33 @@ internal object StatsScreenLayoutPolicy {
     fun requiredCardHeight(purposeLines: Int, effectLineCounts: List<Int>) = maxOf(MIN_CARD_HEIGHT,
         effectsTop(purposeLines) + effectLineCounts.sumOf { it * LINE_HEIGHT + EFFECT_GAP } + CONTROL_BOTTOM_OFFSET + 8)
 
-    fun calculate(screenWidth: Int, screenHeight: Int, requiredCardHeights: List<Int>): StatsScreenLayout {
-        val columns = columns(requiredCardHeights.size)
-        // Five cards leave the bottom-right slot open. Let the third card (Endurance in
+    fun calculate(screenWidth: Int, screenHeight: Int, requiredCardHeights: List<Int>, overview: Boolean = false): StatsScreenLayout {
+        val columns = if (overview) requiredCardHeights.size.coerceIn(1, 5) else columns(requiredCardHeights.size)
+        // In the detailed table layout five cards leave the bottom-right slot open. Let the third card (Endurance in
         // the authored roster) occupy that column, instead of making the top row as tall as it is.
-        val spanningCard = if (requiredCardHeights.size == 5) 2 else null
+        val minimumWidth = if (overview) 840 else MIN_WIDTH
+        val spanningCard = if (!overview && requiredCardHeights.size == 5) 2 else null
         val rowRequirements = requiredCardHeights.mapIndexed { index, height -> if (index == spanningCard) 0 else height }
         val minimumRows = rowRequirements.chunked(columns).map { it.max() }
         val gaps = (minimumRows.size - 1).coerceAtLeast(0) * GAP
         val rowContentHeight = minimumRows.sum() + gaps
         val contentHeight = maxOf(rowContentHeight, spanningCard?.let { requiredCardHeights[it] } ?: 0)
-        val minimumHeight = maxOf(MIN_HEIGHT, GRID_TOP + FOOTER_HEIGHT + MARGIN + contentHeight)
-        val scale = min(1f, min(screenWidth.coerceAtLeast(1).toFloat() / MIN_WIDTH,
+        val naturalHeight = GRID_TOP + FOOTER_HEIGHT + MARGIN + contentHeight
+        val minimumHeight = if (overview) naturalHeight else maxOf(MIN_HEIGHT, naturalHeight)
+        val scale = min(1f, min(screenWidth.coerceAtLeast(1).toFloat() / minimumWidth,
             screenHeight.coerceAtLeast(1).toFloat() / minimumHeight))
-        val width = (screenWidth / scale).toInt().coerceAtLeast(MIN_WIDTH)
+        val width = (screenWidth / scale).toInt().coerceAtLeast(minimumWidth)
         val height = (screenHeight / scale).toInt().coerceAtLeast(minimumHeight)
-        val footerTop = height - FOOTER_HEIGHT
-        val spareHeight = footerTop - MARGIN - GRID_TOP - rowContentHeight
+        // Keep the compact comparison row, its controls and its footer together on tall displays.
+        val headerTop = if (overview) (height - naturalHeight) / 2 else 0
+        val footerTop = if (overview) headerTop + naturalHeight - FOOTER_HEIGHT else height - FOOTER_HEIGHT
+        val spareHeight = footerTop - MARGIN - headerTop - GRID_TOP - rowContentHeight
         val rowHeights = minimumRows.mapIndexed { index, rowHeight ->
             rowHeight + spareHeight / minimumRows.size + if (index < spareHeight % minimumRows.size) 1 else 0
         }
-        val rowTops = rowHeights.runningFold(GRID_TOP) { top, rowHeight -> top + rowHeight + GAP }
+        val rowTops = rowHeights.runningFold(headerTop + GRID_TOP) { top, rowHeight -> top + rowHeight + GAP }
         return StatsScreenLayout(scale, width, height, columns, cardWidth(width, columns), rowHeights, rowTops,
-            spanningCard, footerTop)
+            spanningCard, footerTop, headerTop)
     }
 }
 

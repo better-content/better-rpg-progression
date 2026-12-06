@@ -26,11 +26,10 @@ import net.minecraft.util.FormattedCharSequence
 import net.minecraft.world.entity.ai.attributes.Attributes
 import net.minecraftforge.registries.ForgeRegistries
 
-/** The first screen shows the complete effect breakdown for every Life choice. */
+/** Compare outcomes first; inspect the underlying provider rows without leaving the draft. */
 class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null) :
     Screen(Component.translatable("screen.better_rpg_progression.title")) {
     private companion object {
-        const val BACKGROUND = 0xFF12221D.toInt()
         const val CARD = 0xFF1D3028.toInt()
         const val CARD_HOVER = 0xFF22382E.toInt()
         const val BORDER = 0xFF415346.toInt()
@@ -42,6 +41,7 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
     }
 
     private data class Card(val def: ClientStatDef, val purpose: List<FormattedCharSequence>, val effects: List<EffectRow>) {
+        val properties = LifeProperties.forStat(def)
         val requiredHeight get() = StatsScreenLayoutPolicy.requiredCardHeight(purpose.size,
             effects.map { it.lineCount }.ifEmpty { listOf(1) })
     }
@@ -54,6 +54,8 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
     private val snapshot = ClientCache.stats
     private val draft = StatsAllocationDraft(snapshot, ClientCache.defs.mapTo(mutableSetOf()) { it.id })
     private lateinit var layout: StatsScreenLayout
+    private var showDetails = false
+    private var overview = false
     private var cards: List<Card> = emptyList()
     private var controls: List<Controls> = emptyList()
     private var commit: Button? = null
@@ -67,8 +69,12 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
             StatsScreenLayoutPolicy.columns(defs.size))
         // Measure on the narrowest canvas so the footer and controls never cover any effect rows.
         val measured = defs.map { makeCard(it, minCardWidth) }
-        layout = StatsScreenLayoutPolicy.calculate(width, height, measured.map { it.requiredHeight })
-        cards = if (layout.cardWidth == minCardWidth) measured else defs.map { makeCard(it, layout.cardWidth) }
+        val hasOverview = measured.isNotEmpty() && measured.all { it.properties != null }
+        overview = hasOverview && !showDetails
+        layout = StatsScreenLayoutPolicy.calculate(width, height, measured.map {
+            if (overview) StatsScreenLayoutPolicy.MIN_CARD_HEIGHT else it.requiredHeight
+        }, overview)
+        cards = if (overview || layout.cardWidth == minCardWidth) measured else defs.map { makeCard(it, layout.cardWidth) }
         controls = cards.mapIndexed { index, card ->
             val def = card.def
             val x = layout.cardX(index)
@@ -83,13 +89,17 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
                 18, 18, Component.literal("+"), narration = narrate) { addPoint(def) })
             Controls(def, minus, plus)
         }
-        val actionY = layout.height - 32
+        val actionY = layout.footerTop + StatsScreenLayoutPolicy.FOOTER_HEIGHT - 32
         addRenderableWidget(button(text("auto_plan"), 16, actionY, 88, 20) {
             minecraft?.setScreen(AutoAllocationScreen(this))
         })
         reset = addRenderableWidget(button(text("reset_draft"), 112, actionY, 88, 20) {
             draft.reset()
             refreshButtons()
+        })
+        if (hasOverview) addRenderableWidget(button(text(if (overview) "show_details" else "show_properties"), 208, actionY, 104, 20) {
+            showDetails = !showDetails
+            rebuildWidgets()
         })
         addRenderableWidget(button(text("back"), layout.width - 204, actionY, 64, 20) { onClose() })
         commit = addRenderableWidget(button(text("commit"), layout.width - 132, actionY, 116, 20, primary = true) {
@@ -134,33 +144,37 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
         val mx = layout.logical(mouseX.toDouble()).toInt()
         val my = layout.logical(mouseY.toDouble()).toInt()
-        graphics.fill(0, 0, width, height, BACKGROUND)
+        // In game the world is already rendered behind this screen. Only menus need a backdrop.
+        if (minecraft?.level == null) renderBackground(graphics)
         graphics.pose().pushPose()
         graphics.pose().scale(layout.scale, layout.scale, 1f)
+        graphics.pose().pushPose()
+        graphics.pose().translate(0.0, layout.headerTop.toDouble(), 0.0)
         drawHeader(graphics, layout)
+        graphics.pose().popPose()
         val movementBase = movementBase()
         cards.forEachIndexed { index, card -> drawCard(graphics, index, card, mx, my, movementBase) }
         graphics.fill(16, layout.footerTop, layout.width - 16, layout.footerTop + 1, BORDER)
-        graphics.drawString(font, text("effects_hint"), 16, layout.footerTop + 7, MUTED, false)
-        graphics.drawString(font, text("legend"), 16, layout.footerTop + 20, MUTED, false)
+        graphics.drawString(font, text(if (overview) "properties_hint" else "effects_hint"), 16, layout.footerTop + 7, MUTED, true)
+        if (!overview) graphics.drawString(font, text("legend"), 16, layout.footerTop + 20, MUTED, true)
         val permanence = text("life_rule")
-        graphics.drawString(font, permanence, layout.width - 16 - font.width(permanence), layout.footerTop + 20, MUTED, false)
+        graphics.drawString(font, permanence, layout.width - 16 - font.width(permanence), layout.footerTop + 20, MUTED, true)
         super.render(graphics, mx, my, partialTick)
         graphics.pose().popPose()
     }
 
     private fun drawHeader(graphics: GuiGraphics, layout: StatsScreenLayout) {
-        graphics.drawString(font, text("record"), 16, 12, GOLD, false)
+        graphics.drawString(font, text("record"), 16, 12, GOLD, true)
         graphics.pose().pushPose()
         graphics.pose().translate(16.0, 28.0, 0.0)
         graphics.pose().scale(1.5f, 1.5f, 1f)
-        graphics.drawString(font, text("learning_title"), 0, 0, INK, false)
+        graphics.drawString(font, text("learning_title"), 0, 0, INK, true)
         graphics.pose().popPose()
-        graphics.drawString(font, text("learning_hint"), 16, 53, MUTED, false)
+        graphics.drawString(font, text("learning_hint"), 16, 53, MUTED, true)
         val available = text("budget", draft.unspent, draft.spent).string
-        graphics.drawString(font, available, layout.width - 16 - font.width(available), 20, GAIN, false)
+        graphics.drawString(font, available, layout.width - 16 - font.width(available), 20, GAIN, true)
         val peak = text("life_peak", snapshot.lifePeak).string
-        graphics.drawString(font, peak, layout.width - 16 - font.width(peak), 36, MUTED, false)
+        graphics.drawString(font, peak, layout.width - 16 - font.width(peak), 36, MUTED, true)
     }
 
     private fun makeCard(def: ClientStatDef, cardWidth: Int): Card {
@@ -196,6 +210,40 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
                 18, 18, 18 * AspectIdentity.BADGE_ATLAS_COLUMNS, 18)
         }
         drawFitted(graphics, Component.translatable(def.nameKey), x + 33, y + 13, w - 43, accent)
+        val pending = draft.pending(def.id)
+        if (overview) {
+            drawFitted(graphics, text(if (pending > 0) "draft_change" else "single_change"), left, y + PURPOSE_TOP, right - left, GOLD)
+            card.properties.orEmpty().forEachIndexed { slot, property ->
+                val top = y + PURPOSE_TOP + 17 + slot * 25
+                val value = propertyValue(def, property, movementBase)
+                drawFitted(graphics, Component.translatable(property.key), left, top, right - left, INK)
+                drawFitted(graphics, value, left + 6, top + LINE_HEIGHT, right - left - 6, if (pending > 0) GAIN else MUTED)
+            }
+        } else drawDetails(graphics, card, left, right, y, w, accent, movementBase)
+        val controlsY = layout.controlsY(index)
+        graphics.fill(left, controlsY - 6, right, controlsY - 5, BORDER)
+        val count = text("card_points", committedPoints(def), draft.points(def.id), pending)
+        val countSpace = right - left - 2 * (18 + 3)
+        drawFitted(graphics, count, x + (w - minOf(countSpace, font.width(count))) / 2, controlsY + 5,
+            countSpace, if (pending > 0) GAIN else MUTED)
+    }
+
+    private fun propertyValue(def: ClientStatDef, property: LifeProperties.Property, movementBase: Double): Component {
+        val active = property.ids.mapNotNull { id -> def.effects.find { it.attributeId == id && it.available } }
+        if (active.isEmpty()) return text("unavailable_short")
+        val points = draft.points(def.id)
+        val pending = draft.pending(def.id) > 0
+        if (!pending && def.maxPoints >= 0 && points >= def.maxPoints) return text("at_cap")
+        val values = active.map { effect ->
+            val proposed = effectReading(def, effect, points, movementBase)
+            val delta = if (pending) proposed.bonus - effectReading(def, effect, committedPoints(def), movementBase).bonus else proposed.next
+            StatsEffectPresentation.format(delta, proposed.percent)
+        }.distinct().joinToString(" / ")
+        return Component.literal(if (active.size < property.ids.size) "$values *" else values)
+    }
+
+    private fun drawDetails(graphics: GuiGraphics, card: Card, left: Int, right: Int, y: Int, w: Int, accent: Int, movementBase: Double) {
+        val def = card.def
         card.purpose.forEachIndexed { line, formatted ->
             graphics.drawString(font, formatted, left, y + PURPOSE_TOP + line * LINE_HEIGHT, INK, false)
         }
@@ -242,11 +290,6 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
             if (effectIndex < card.effects.lastIndex) graphics.fill(left, rowY + 1, right, rowY + 2, BORDER)
             rowY += EFFECT_GAP
         }
-        val controlsY = layout.controlsY(index)
-        graphics.fill(left, controlsY - 6, right, controlsY - 5, BORDER)
-        val count = text("card_points", committed, points, pending)
-        graphics.drawString(font, count, x + (w - font.width(count)) / 2, controlsY + 5,
-            if (pending > 0) GAIN else MUTED, false)
     }
 
     // Keep variable-width bonus numbers and localized notes intact instead of cutting them off.
@@ -303,6 +346,12 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
         val movementBase = movementBase()
         val summary = Component.translatable(def.nameKey).append(". ").append(purpose(def)).append(". ")
             .append(text("detail_points", committed, points, draft.pending(def.id)))
+        if (overview) {
+            summary.append(". ").append(text(if (draft.pending(def.id) > 0) "draft_change" else "single_change"))
+            card.properties.orEmpty().forEach { summary.append(". ").append(Component.translatable(it.key))
+                .append(": ").append(propertyValue(def, it, movementBase)) }
+            return summary
+        }
         if (card.effects.isEmpty()) summary.append(". ").append(text("no_active_effects"))
         card.effects.forEach { row ->
             val effect = row.effect
@@ -316,7 +365,7 @@ class StatsScreen @JvmOverloads constructor(private val returnTo: Screen? = null
     }
 
     override fun getNarrationMessage(): Component {
-        val message = super.getNarrationMessage().copy().append(". ").append(text("effects_hint"))
+        val message = super.getNarrationMessage().copy().append(". ").append(text(if (overview) "properties_hint" else "effects_hint"))
             .append(". ").append(text("life_rule"))
         // When neither control on a card can receive focus, retain its breakdown in screen narration.
         cards.zip(controls).forEach { (card, buttons) ->
