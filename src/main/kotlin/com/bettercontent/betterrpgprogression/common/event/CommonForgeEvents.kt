@@ -92,7 +92,6 @@ object CommonForgeEvents {
     fun onRespawn(event: PlayerEvent.PlayerRespawnEvent) {
         val player = event.entity as? ServerPlayer ?: return
         migrateLegacyPendingHearts(player)
-        deliverPendingFragments(player)
     }
 
     @SubscribeEvent
@@ -110,7 +109,6 @@ object CommonForgeEvents {
             StatAttributeProjector.reapply(p)
             Network.syncTo(p)
             migrateLegacyPendingHearts(p)
-            deliverPendingFragments(p)
         }
     }
 
@@ -128,7 +126,8 @@ object CommonForgeEvents {
         val p = event.player
         if (p is ServerPlayer) {
             PointAwarder.tick(p)
-            deliverPendingFragments(p)
+            // A dead player still ticks. Pay only after respawn/login inventory handlers finish.
+            if (p.isAlive) deliverPendingFragments(p)
         }
     }
 
